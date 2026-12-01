@@ -1274,8 +1274,8 @@
       function sanitizeFilePart(value) {
         return String(value || "")
           .normalize("NFD")
-          .replace(/[\u0300-\u036f]/g, "")
-          .replace(/[\\/:*?"<>|]+/g, "-")
+          .replace(/[̀-ͯ]/g, "")
+          .replace(/[\/:*?"<>|]+/g, "-")
           .replace(/\s+/g, " ")
           .trim();
       }
@@ -1388,8 +1388,12 @@
         const descColWidth = pageWidth - margin * 2 - 42 - photoColWidth;
 
         const photoRows = allPhotos.map((p) => [
-          `${p.block}\n${p.code}\nEstado: ${p.status}\nHora: ${p.time}`,
-          `Ítem: ${p.desc}\nAcción / Observación: ${p.correctiveAction}`,
+          `${p.block}
+${p.code}
+Estado: ${p.status}
+Hora: ${p.time}`,
+          `Ítem: ${p.desc}
+Acción / Observación: ${p.correctiveAction}`,
           ""
         ]);
 
@@ -1697,6 +1701,29 @@
         setTimeout(() => URL.revokeObjectURL(url), 1500);
       }
 
+      function collectNoCumpleForDatabase() {
+        const records = [];
+        BLOCKS_CONFIG.forEach((block) => {
+          const bState = state.blocks[block.id];
+          if (!bState) return;
+          block.items.forEach((item) => {
+            const st = bState.items[item.code];
+            if (st && st.status === "no_cumple") {
+              records.push({
+                block: block.name,
+                code: item.code,
+                desc: item.desc,
+                time: st.time || "",
+                measuredValue: st.measuredValue || "",
+                correctiveAction: st.correctiveAction || "",
+                photoDataUrl: st.photoDataUrl || ""
+              });
+            }
+          });
+        });
+        return records;
+      }
+
       async function handleEnviarClick() {
         if (!validateBeforeExport()) return;
         const snap = collectSnapshot();
@@ -1717,11 +1744,20 @@
           return;
         }
 
+        const noCumpleItems = collectNoCumpleForDatabase();
+
         try {
           const response = await fetch(APPS_SCRIPT_URL, {
             method: "POST",
             headers: { "Content-Type": "text/plain;charset=utf-8" },
-            body: JSON.stringify({ fileName, base64Pdf: pdfData.base64Pdf })
+            body: JSON.stringify({
+              fileName,
+              base64Pdf: pdfData.base64Pdf,
+              responsable: snap.responsable,
+              fecha: snap.fecha,
+              turno: snap.turno,
+              noCumpleItems
+            })
           });
           const result = await response.json();
           if (result.ok) {
