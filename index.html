@@ -305,6 +305,7 @@
       "use strict";
 
       const TEMP_HISTORY_KEY = "colombina_rutero_avances_temporales_v1";
+      const DAILY_SENT_KEY = "colombina_rutero_envios_diarios_v1";
       const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwYhTCifT636E6dVo6aVh7IHY-qBKNzZwTgRgivFM6wlhKN46ox_RbDDYygEsDAou93xw/exec";
 
       const BLOCKS_CONFIG = [
@@ -1723,9 +1724,38 @@ Acción / Observación: ${p.correctiveAction}`,
         return records;
       }
 
+      function getDailySentMap() {
+        try {
+          return JSON.parse(localStorage.getItem(DAILY_SENT_KEY) || "{}");
+        } catch (_) {
+          return {};
+        }
+      }
+
+      function markDailySent(responsable, fecha) {
+        const map = getDailySentMap();
+        map[`${responsable}__${fecha}`] = new Date().toISOString();
+        try {
+          localStorage.setItem(DAILY_SENT_KEY, JSON.stringify(map));
+        } catch (_) {}
+      }
+
+      function hasLocalDailySent(responsable, fecha) {
+        const map = getDailySentMap();
+        return Boolean(map[`${responsable}__${fecha}`]);
+      }
+
       async function handleEnviarClick() {
         if (!validateBeforeExport()) return;
         const snap = collectSnapshot();
+        const fechaKey = String(snap.fecha || getTodayISO()).slice(0, 10);
+        const respKey = String(snap.responsable || "").trim();
+
+        if (hasLocalDailySent(respKey, fechaKey)) {
+          showToast(`Ya se registró un envío para ${respKey} en la fecha ${fechaKey}. Solo se permite 1 informe por día por verificador.`, "warning");
+          return;
+        }
+
         const fileName = buildReportPdfFileName(snap);
         showToast("Generando informe gerencial y enviando a Drive...", "info");
 
@@ -1752,19 +1782,27 @@ Acción / Observación: ${p.correctiveAction}`,
             body: JSON.stringify({
               fileName,
               base64Pdf: pdfData.base64Pdf,
-              responsable: snap.responsable,
-              fecha: snap.fecha,
+              responsable: respKey,
+              fecha: fechaKey,
               turno: snap.turno,
               noCumpleItems
             })
           });
           const result = await response.json();
           if (result.ok) {
+            markDailySent(respKey, fechaKey);
             showToast(`Informe gerencial enviado a Drive (${result.insertedNoCumpleRows || 0} filas en Sheet): ${fileName}`, "success");
+          } else if (result.alreadySent) {
+            markDailySent(respKey, fechaKey);
+            showToast(result.error || "Este verificador ya envió un informe hoy.", "warning");
           } else {
             throw new Error(result.error || "Error al subir a Drive");
           }
-        } catch (_) {
+        } catch (err) {
+          if (err && String(err.message || "").includes("ya envió un informe")) {
+            showToast(err.message, "warning");
+            return;
+          }
           triggerBlobDownload(pdfData.blob, fileName);
           showToast(`No se pudo subir a Drive; se descargó ${fileName} en el dispositivo.`, "warning");
         }
